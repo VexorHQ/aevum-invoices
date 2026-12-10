@@ -17,7 +17,7 @@ import { VivusDraw } from "@/components/VivusDraw";
 import { fadeUpChild, staggerParent, useEnter } from "@/components/Reveal";
 import { useNetwork } from "@/lib/network";
 import { invoiceLabel, short } from "@/lib/invoice";
-import { fetchInvoiceHistory } from "@/lib/history";
+import { fetchInvoiceHistoryFast } from "@/lib/history";
 import { explain } from "@/lib/errors";
 
 const WINDOWS = [
@@ -54,10 +54,12 @@ export default function ActivityPage() {
   const logs = useQuery({
     queryKey: ["invoice-activity", appChain.id, invoiceAddress, windowSize.toString(), onlyMine ? address : null],
     enabled: Boolean(client && invoiceAddress),
+    retry: false,
+    staleTime: 30_000,
     queryFn: async () => {
       const c = client!;
       setProgress(0);
-      const history = await fetchInvoiceHistory(c, invoiceAddress!, {
+      const history = await fetchInvoiceHistoryFast(c, invoiceAddress!, {
         hasExplorer,
         deployBlock,
         onProgress: setProgress,

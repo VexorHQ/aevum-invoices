@@ -19,7 +19,7 @@ import { InvoiceSkeleton, SyncProgress } from "@/components/motion/SyncProgress"
 import { VivusDraw } from "@/components/VivusDraw";
 import { fadeUpChild, useEnter } from "@/components/Reveal";
 import { useNetwork } from "@/lib/network";
-import { fetchInvoiceHistory } from "@/lib/history";
+import { fetchInvoiceHistoryFast } from "@/lib/history";
 import { explain } from "@/lib/errors";
 import { formatDueDate, invoiceLabel, parseInvoiceData, short, statusOf, type InvoiceData, type InvoiceStatus } from "@/lib/invoice";
 
@@ -55,12 +55,14 @@ export default function InvoicesPage() {
   const invoices = useQuery({
     queryKey: ["invoices", appChain.id, invoiceAddress, deployBlock?.toString()],
     enabled: Boolean(client && invoiceAddress),
+    retry: false,
+    staleTime: 30_000,
     queryFn: async (): Promise<{ rows: Row[]; from: bigint; head: bigint }> => {
       const c = client!;
       setProgress(0);
       // Full history via the explorer index + a short recent RPC scan; a pure
       // RPC scan from the deploy block would need ~1,700 chunked calls.
-      const history = await fetchInvoiceHistory(c, invoiceAddress!, {
+      const history = await fetchInvoiceHistoryFast(c, invoiceAddress!, {
         hasExplorer,
         deployBlock,
         onProgress: setProgress,

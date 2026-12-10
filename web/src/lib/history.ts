@@ -76,6 +76,10 @@ const SEED_EVENTS: InvoiceEvent[] = [
   { kind: "paid", invoiceId: "0x52d760496413ab3ebf55090c78087ad23760d831960dace89d21af1c5b598c42", payer: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 1_750_000n, paidAt: 1_796_892_950n, blockNumber: 5_342_615n, tx: "0xced2e391489b1b35fd683cbe0df9ef635ab3762863a2ed2b0e25f3b81d17bb71", logIndex: 0 },
   { kind: "created", invoiceId: "0x48d5c486c90576e179adf672f0d0ca5bae6d8cbf6f35150d453ae63c2e61f51c", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 3_200_000n, blockNumber: 5_342_580n, tx: "0x69774aa5759fd2f9ebf73e1b7f24fe9aa9233236a31113ea33eb100fd0b4202a", logIndex: 0 },
   { kind: "created", invoiceId: "0x61a440689a96ff237ff449d508c3286f7db91449afdefc7329e790f1de852d0e", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 900_000n, blockNumber: 5_342_583n, tx: "0x9f7ae3fecf41123ce4c068d8192f44bca11c517bff52bf85d3ac77bddc306a4e", logIndex: 0 },
+  // Gasless demo invoices 10 Dec 2026 (1 open, 1 created+paid via relayer).
+  { kind: "created", invoiceId: "0x8129b3ed8910447a97874c0bd4384f08e35141829a584c0b68dd1ba7d7ec97a5", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 500_000n, blockNumber: 5_343_225n, tx: "0xc32825e3548eea5c665a7a3051d2a5f7f5820084eb976b49fa4d9632101fc10e", logIndex: 0 },
+  { kind: "created", invoiceId: "0x8e52eef48707586cf0c52443ffd84939e88e94447a873df630b2ab1e1139f8b3", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 500_000n, blockNumber: 5_343_253n, tx: "0xbc7eb24d8b19f00a52154d17a52ef52d067ca0f811d8de5efc30a51612a7f9bf", logIndex: 0 },
+  { kind: "paid", invoiceId: "0x8e52eef48707586cf0c52443ffd84939e88e94447a873df630b2ab1e1139f8b3", payer: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 500_000n, blockNumber: 5_343_266n, tx: "0xc5e4da82356ab7f21426c947fae0288d4ec90e0e1bfa0cea0d13dfd7001f8c60", logIndex: 0 },
 ];
 
 interface ExplorerLog {
@@ -210,16 +214,14 @@ export async function fetchInvoiceHistory(
   const head = await client.getBlockNumber();
   const recentFrom = head > RECENT_BLOCKS ? head - RECENT_BLOCKS + 1n : 0n;
 
-  let explorerEvents: InvoiceEvent[] | null = null;
-  if (opts.hasExplorer) {
-    try {
-      explorerEvents = await fetchExplorerEvents(address);
-    } catch {
-      explorerEvents = null; // fall through to RPC + seed
-    }
-  }
-
-  const recent = await fetchRecentRpcEvents(client, address, head, opts.onProgress);
+  // Explorer index and recent RPC scan run in parallel: the explorer can
+  // take >10s, and serialising the RPC scan after it made pages look stuck.
+  const [explorerEvents, recent] = await Promise.all([
+    opts.hasExplorer
+      ? fetchExplorerEvents(address).catch(() => null)
+      : Promise.resolve(null),
+    fetchRecentRpcEvents(client, address, head, opts.onProgress),
+  ]);
 
   if (explorerEvents) {
     return {
@@ -236,4 +238,62 @@ export async function fetchInvoiceHistory(
     from: seed.length ? seed[0].blockNumber : recentFrom,
     source: seed.length ? "rpc+seed" : "rpc",
   };
+}
+
+/** Instant fallback history (production contract only): every demo invoice
+ *  event, all verifiable on-chain. Used so pages never sit on a spinner
+ *  while the slow explorer index is fetched server-side. */
+export function seedHistory(address: Address): InvoiceHistory | null {
+  if (address.toLowerCase() !== PRODUCTION_CONTRACT) return null;
+  const events = merge(SEED_EVENTS);
+  return { events, head: events[0]?.blockNumber ?? 0n, from: 3_633_638n, source: "rpc+seed" };
+}
+
+export interface SerializedHistory {
+  events: Array<Omit<InvoiceEvent, "amount" | "paidAt" | "blockNumber"> & { amount: string; paidAt?: string; blockNumber: string }>;
+  head: string;
+  from: string;
+  source: HistorySource;
+}
+
+export function serializeHistory(h: InvoiceHistory): SerializedHistory {
+  return {
+    events: h.events.map((e) => ({ ...e, amount: e.amount.toString(), paidAt: e.paidAt?.toString(), blockNumber: e.blockNumber.toString() })),
+    head: h.head.toString(),
+    from: h.from.toString(),
+    source: h.source,
+  };
+}
+
+export function deserializeHistory(h: SerializedHistory): InvoiceHistory {
+  return {
+    events: h.events.map((e) => ({ ...e, amount: BigInt(e.amount), paidAt: e.paidAt ? BigInt(e.paidAt) : undefined, blockNumber: BigInt(e.blockNumber) })),
+    head: BigInt(h.head),
+    from: BigInt(h.from),
+    source: h.source,
+  };
+}
+
+/**
+ * Browser entry point. On the real testnet the history comes from our own
+ * /api/history route (server-side explorer+RPC with cache and an instant
+ * seed fallback), so a slow explorer can never leave the page loading.
+ * Local fork/anvil networks keep the direct client scan.
+ */
+export async function fetchInvoiceHistoryFast(
+  client: PublicClient,
+  address: Address,
+  opts: { hasExplorer: boolean; deployBlock?: bigint; onProgress?: (percent: number) => void },
+): Promise<InvoiceHistory> {
+  if (!opts.hasExplorer) return fetchInvoiceHistory(client, address, opts);
+  try {
+    const res = await fetch(`/api/history?address=${address}`, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`history ${res.status}`);
+    opts.onProgress?.(100);
+    return deserializeHistory((await res.json()) as SerializedHistory);
+  } catch {
+    const seed = seedHistory(address);
+    if (seed) return seed;
+    throw new Error("Could not load invoice history. Check your connection and try again.");
+  }
 }

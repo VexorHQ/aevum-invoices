@@ -28,6 +28,6 @@ const chains = networks.map((n) => n.chain) as [Chain, ...Chain[]];
 export const wagmiConfig = createConfig({
   chains,
   connectors,
-  transports: Object.fromEntries(chains.map((c) => [c.id, http()])) as Record<number, Transport>,
+  transports: Object.fromEntries(chains.map((c) => [c.id, http(undefined, { timeout: 8_000, retryCount: 1 })])) as Record<number, Transport>,
   ssr: true,
 });
