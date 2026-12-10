@@ -12,7 +12,8 @@ one EIP-3009 signature a relayer submits.
 - Deployed from commit `f0b012f`; the explorer's contract verifier is not
   working yet, so address + exact commit + tx hashes are the proof.
 
-- **Demo ledger (10 Dec 2026):** 5 invoices on-chain — 3 paid (1 + 2.5 + 1.75 tUSD8), 1 open (3.2 tUSD8, "Brand identity package - deposit"), 1 overdue (0.9 tUSD8). Latest pays: [`0x448a4549…3056cf`](https://explorer-test.qday.info/tx/0x448a4549a9fd0b65d49481ffb6b64b3ce1b42ca615c52c3d91e055446e3056cf) · [`0xced2e391…1bb71`](https://explorer-test.qday.info/tx/0xced2e391489b1b35fd683cbe0df9ef635ab3762863a2ed2b0e25f3b81d17bb71). These are demo invoices from the deployer wallet (merchant = payer), not real clients.
+- **Demo ledger (10 Dec 2026):** 7 invoices on-chain — 4 paid (1 + 2.5 + 1.75 + 0.5 tUSD8), 2 open (3.2 tUSD8 "Brand identity package - deposit" + 0.5), 1 overdue (0.9 tUSD8). Latest pays: [`0x448a4549…3056cf`](https://explorer-test.qday.info/tx/0x448a4549a9fd0b65d49481ffb6b64b3ce1b42ca615c52c3d91e055446e3056cf) · [`0xced2e391…1bb71`](https://explorer-test.qday.info/tx/0xced2e391489b1b35fd683cbe0df9ef635ab3762863a2ed2b0e25f3b81d17bb71). These are demo invoices from the deployer wallet (merchant = payer), not real clients.
+- **Gasless proof (10 Dec 2026):** the live relayer settled invoice `0x8e52eef4…9f8b3` (0.5 tUSD8) from the payer's EIP-3009 signature alone — pay tx [`0xc5e4da82…8c60`](https://explorer-test.qday.info/tx/0xc5e4da82356ab7f21426c947fae0288d4ec90e0e1bfa0cea0d13dfd7001f8c60). `GET /api/relay?chainId=44005` reports `enabled: true` with the relayer address and gas balance.
 - **Tests:** 40/40 Foundry tests pass — 33 unit (`forge test --no-match-path 'test/fork/*'`) + 7 fork tests against real tUSD8 (`forge test --fork-url https://rpc-test.qday.info --match-path 'test/fork/*'`).
 
 ## 1. UX & presentation (15)
