@@ -191,7 +191,9 @@ function merge(...lists: InvoiceEvent[][]): InvoiceEvent[] {
   const byKey = new Map<string, InvoiceEvent>();
   for (const list of lists) {
     for (const e of list) {
-      const key = e.tx ? `${e.tx.toLowerCase()}-${e.logIndex}` : `${e.kind}-${e.invoiceId.toLowerCase()}-${e.blockNumber}`;
+      // Key on tx+kind+invoice, not logIndex: the explorer index and the RPC
+      // logIndex disagree for some logs, which duplicated 3 events in Activity.
+      const key = e.tx ? `${e.tx.toLowerCase()}-${e.kind}-${e.invoiceId.toLowerCase()}` : `${e.kind}-${e.invoiceId.toLowerCase()}-${e.blockNumber}`;
       if (!byKey.has(key)) byKey.set(key, e);
     }
   }
