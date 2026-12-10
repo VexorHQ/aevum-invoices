@@ -69,6 +69,13 @@ const SEED_EVENTS: InvoiceEvent[] = [
     tx: "0xdafc2b28b078e8aa0b8705107edcfd326601afa674e8a59e303f4d4efd9698d7",
     logIndex: 0,
   },
+  // Demo invoices created 10 Dec 2026 (2 paid, 1 open, 1 overdue) — same seed role as above.
+  { kind: "created", invoiceId: "0xc040a7f6467186bcc85dc7de2bd6528d986a3f79367a9077ca889054d14bc7ab", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 2_500_000n, blockNumber: 5_342_557n, tx: "0x505ee208ecaf8a12787248df21a7c76e5ec36a86b94061739ac6d055bcc9d589", logIndex: 0 },
+  { kind: "paid", invoiceId: "0xc040a7f6467186bcc85dc7de2bd6528d986a3f79367a9077ca889054d14bc7ab", payer: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 2_500_000n, blockNumber: 5_342_604n, tx: "0x448a4549a9fd0b65d49481ffb6b64b3ce1b42ca615c52c3d91e055446e3056cf", logIndex: 0 },
+  { kind: "created", invoiceId: "0x52d760496413ab3ebf55090c78087ad23760d831960dace89d21af1c5b598c42", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 1_750_000n, blockNumber: 5_342_574n, tx: "0xa4d6227a22cce8919f704bb8a7a683c5d1b8ac5637059bb6bbb2cf877f0c2fee", logIndex: 0 },
+  { kind: "paid", invoiceId: "0x52d760496413ab3ebf55090c78087ad23760d831960dace89d21af1c5b598c42", payer: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 1_750_000n, paidAt: 1_796_892_950n, blockNumber: 5_342_615n, tx: "0xced2e391489b1b35fd683cbe0df9ef635ab3762863a2ed2b0e25f3b81d17bb71", logIndex: 0 },
+  { kind: "created", invoiceId: "0x48d5c486c90576e179adf672f0d0ca5bae6d8cbf6f35150d453ae63c2e61f51c", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 3_200_000n, blockNumber: 5_342_580n, tx: "0x69774aa5759fd2f9ebf73e1b7f24fe9aa9233236a31113ea33eb100fd0b4202a", logIndex: 0 },
+  { kind: "created", invoiceId: "0x61a440689a96ff237ff449d508c3286f7db91449afdefc7329e790f1de852d0e", merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8", amount: 900_000n, blockNumber: 5_342_583n, tx: "0x9f7ae3fecf41123ce4c068d8192f44bca11c517bff52bf85d3ac77bddc306a4e", logIndex: 0 },
 ];
 
 interface ExplorerLog {

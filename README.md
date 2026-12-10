@@ -20,6 +20,9 @@ Based on Aevum Starter Kit (MIT, PQA Labs).
 - **Deployed from commit:** `f0b012f` — [source](https://github.com/VexorHQ/aevum-invoices/tree/f0b012fa2e138d7622baf9105a2423d55c4c36f3/contracts/src/Invoice.sol)
 - **First invoice, paid on-chain:** invoice `0x6d6d14c65f272fa0b731a3bb7b04c13d3097c7c0192459217b3acef94d6a2639` (1 tUSD8) — create [`0x84758cb504e7d5c2caee77c624c27c1c6a9f1c783f724f43eb7e869d4b5838d2`](https://explorer-test.qday.info/tx/0x84758cb504e7d5c2caee77c624c27c1c6a9f1c783f724f43eb7e869d4b5838d2) · pay [`0xdafc2b28b078e8aa0b8705107edcfd326601afa674e8a59e303f4d4efd9698d7`](https://explorer-test.qday.info/tx/0xdafc2b28b078e8aa0b8705107edcfd326601afa674e8a59e303f4d4efd9698d7) (`isPaid` = true)
 
+- **Demo ledger (10 Dec 2026):** 5 invoices on-chain — 3 paid (1 + 2.5 + 1.75 tUSD8), 1 open (3.2 tUSD8, "Brand identity package - deposit"), 1 overdue (0.9 tUSD8). Latest pays: [`0x448a4549…3056cf`](https://explorer-test.qday.info/tx/0x448a4549a9fd0b65d49481ffb6b64b3ce1b42ca615c52c3d91e055446e3056cf) · [`0xced2e391…1bb71`](https://explorer-test.qday.info/tx/0xced2e391489b1b35fd683cbe0df9ef635ab3762863a2ed2b0e25f3b81d17bb71). These are demo invoices from the deployer wallet (merchant = payer), not real clients.
+- **Tests:** 40/40 Foundry tests pass — 33 unit (`forge test --no-match-path 'test/fork/*'`) + 7 fork tests against real tUSD8 (`forge test --fork-url https://rpc-test.qday.info --match-path 'test/fork/*'`).
+
 The explorer's contract verifier is not working yet, so the contract is not verified on the explorer — the address, the exact commit above, and these transaction hashes are the proof instead.
 
 ---

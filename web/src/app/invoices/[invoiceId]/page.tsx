@@ -4,7 +4,8 @@ import { authorizationWindow, erc20Abi, invoiceAbi, invoiceTypedData, txUrl } fr
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import encodeQR from "qr";
 import { formatUnits, isHex, type Hash, type Hex } from "viem";
 import { useAccount, useConfig, useReadContract } from "wagmi";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -18,6 +19,32 @@ import { useToken } from "@/components/useToken";
 import { useNetwork } from "@/lib/network";
 import { explain } from "@/lib/errors";
 import { formatDueDate, invoiceExists, invoiceLabel, isOpenTo, parseInvoiceData, short, statusOf, ZERO_ADDRESS } from "@/lib/invoice";
+
+/** QR of this page's pay link, generated locally (no external service sees the link). */
+function PayLinkQr() {
+  const svg = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return encodeQR(window.location.href, "svg", { border: 2 });
+    } catch {
+      return "";
+    }
+  }, []);
+  if (!svg) return null;
+  return (
+    <figure className="pay-qr" style={{ margin: 0 }}>
+      <div
+        role="img"
+        aria-label="QR code for this invoice's pay link"
+        style={{ width: 132, height: 132, background: "#fff", borderRadius: 10, padding: 6, boxSizing: "border-box" }}
+        dangerouslySetInnerHTML={{ __html: svg.replace("<svg", '<svg width="100%" height="100%"') }}
+      />
+      <figcaption className="fine" style={{ marginTop: 6 }}>
+        Scan to open this pay link
+      </figcaption>
+    </figure>
+  );
+}
 
 type Mode = "gasless" | "standard";
 type Phase = "idle" | "working" | "done" | "error";
@@ -288,6 +315,7 @@ export default function InvoiceDetailPage() {
                       : "Loading…"}
               </dd>
             </dl>
+            <PayLinkQr />
             <button
               type="button"
               className="btn small secondary"
