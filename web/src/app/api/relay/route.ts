@@ -38,6 +38,9 @@ export const runtime = "nodejs";
 const MAX_WINDOW_SECONDS = 3600n;
 const PER_IP_PER_MINUTE = 10;
 const PER_PAYER_PER_MINUTE = 3;
+const PER_INVOICE_PER_MINUTE = 5;
+const GLOBAL_PER_MINUTE = 30;
+const MAX_BODY_BYTES = 4096;
 const DAILY_TX_LIMIT = Number(process.env.RELAYER_DAILY_TX_LIMIT ?? 500);
 const IN_FLIGHT_MS = 120_000;
 const LOCAL_CHAINS = new Set<number>([localAnvil.id, aevumFork.id]);
@@ -108,7 +111,8 @@ function clientIp(req: Request): string {
 }
 
 const isUint = (v: unknown): v is string => typeof v === "string" && /^\d{1,78}$/.test(v);
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const fail = (error: string, status = 400) =>
+  NextResponse.json({ error }, { status, headers: status === 429 ? { "Retry-After": "60" } : undefined });
 
 /** The configured network a request is for. No chainId means the default network. */
 function networkFor(chainId: unknown): Network | undefined {
@@ -141,6 +145,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (limited(`ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute.", 429);
+  if (limited("global", GLOBAL_PER_MINUTE)) return fail("The relayer is busy. Wait a minute.", 429);
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_BODY_BYTES) return fail("Payment request is too large.", 413);
 
   let body: Record<string, unknown>;
   try {
@@ -170,13 +177,19 @@ export async function POST(req: Request) {
     !(typeof invoiceId === "string" && isHex(invoiceId) && invoiceId.length === 66) ||
     !(typeof from === "string" && isAddress(from)) ||
     !isUint(amount) || !isUint(validAfter) || !isUint(validBefore) ||
-    !(typeof signature === "string" && isHex(signature))
+    !(typeof signature === "string" && isHex(signature) && signature.length === 132)
   ) {
     return fail("Malformed payment request.");
   }
   const now = BigInt(Math.floor(Date.now() / 1000));
+  if (BigInt(amount) === 0n) return fail("Amount must be more than zero.");
+  if (BigInt(validAfter) >= BigInt(validBefore)) return fail("Signature window is invalid.");
+  if (BigInt(validBefore) <= now) return fail("This signature has expired. Sign again.");
+  if (BigInt(validAfter) > now + 300n) return fail("This signature is not valid yet.");
+  if (BigInt(validBefore) - BigInt(validAfter) > MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
   if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
   if (limited(`payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
+  if (limited(`invoice:${(invoiceId as string).toLowerCase()}`, PER_INVOICE_PER_MINUTE)) return fail("Too many attempts for this invoice. Wait a minute.", 429);
 
   let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
   try {
@@ -192,6 +205,7 @@ export async function POST(req: Request) {
 
   const flightKey = `${net.chain.id}:${(invoiceId as string).toLowerCase()}`;
   if (!claimInFlight(flightKey)) return fail("This invoice is already being submitted.", 409);
+  let dailyReserved = false;
   try {
     // The invoice itself is the source of truth: exact amount, named payer, paid flag.
     // Reading it here means a stale or forged request can't make the relayer pay gas.
@@ -212,6 +226,8 @@ export async function POST(req: Request) {
       inFlight.delete(flightKey);
       return fail("The relayer reached its daily limit. Use Standard mode.", 503);
     }
+    sentToday++; // reserve before simulation/sending so concurrent requests cannot overshoot the cap
+    dailyReserved = true;
     // The nonce binds the signature to this invoice; the contract checks it.
     const nonce = await client.readContract({ address: invoiceAddress, abi: invoiceAbi, functionName: "authorizationNonce", args: [invoiceId as Hex] });
 
@@ -224,9 +240,10 @@ export async function POST(req: Request) {
     } as const;
     await client.simulateContract(call);
     const hash = await wallet.writeContract({ ...call, type: "legacy" });
-    sentToday++;
+    dailyReserved = false; // the slot is spent
     return NextResponse.json({ hash });
   } catch (e) {
+    if (dailyReserved) sentToday = Math.max(0, sentToday - 1);
     inFlight.delete(flightKey);
     // Out of gas here means the RELAYER is out of gas, not the payer.
     if (e instanceof BaseError && /insufficient funds/i.test(e.message)) {

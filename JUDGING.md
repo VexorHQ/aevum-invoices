@@ -69,7 +69,13 @@ one EIP-3009 signature a relayer submits.
 - Solidity (Foundry, Shanghai) + Next.js + wagmi/viem + EIP-3009 relay.
   Settlement only on Aevum testnet in tUSD8.
 - Relayer rails: only this contract, only exact amount, only named payer,
-  simulation before submit, rate limits + daily cap (`web/src/app/api/relay`).
+  simulation before submit, strict request validation (65-byte signature,
+  live signature window, non-zero amount, 4 KB body cap), per-IP /
+  per-payer / per-invoice / global rate limits with `Retry-After`, and a
+  daily cap reserved before sending so concurrent requests cannot
+  overshoot it (`web/src/app/api/relay`). Honest limit: counters are
+  in-memory per serverless instance, so limits are per-instance until a
+  shared store (Redis/Upstash) is added for production.
 - Retries/idempotency: pay-once in the contract, in-flight guard in the
   relayer, history merge dedupes explorer/RPC/seed events.
 - Tests: Foundry unit + fork tests against real tUSD8 (`contracts/test`).
@@ -99,6 +105,11 @@ one EIP-3009 signature a relayer submits.
 - Known limits: no contract audit, testnet only, gasless relayer is configured
   on the live deployment (check `GET /api/relay?chainId=44005`), explorer index is trusted for
   history completeness (status/amounts are re-read on-chain).
+
+## Top-5 presentation
+
+[PRESENTATION.md](PRESENTATION.md) holds the timed 3–5 minute live demo
+script, 30-second pitch, proof tabs, likely judge questions, and fallbacks.
 
 ## Ecosystem contribution
 
