@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { createPublicClient, http, isAddress, type Address } from "viem";
 import { defaultNetwork } from "@/lib/env";
 import {
@@ -66,6 +66,9 @@ export async function GET(req: Request) {
   }
 
   const pending = refresh(address as Address);
+  // Serverless instances freeze after the response; after() keeps this one
+  // alive long enough for the refresh to land in cache.
+  after(pending.catch(() => null));
   // Stale cache beats waiting; seed beats a spinner. Answer immediately and
   // let the refresh land in cache for the next request.
   const immediate = hit?.data ?? seedHistory(address as Address);
