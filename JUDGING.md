@@ -95,8 +95,8 @@ one EIP-3009 signature a relayer submits.
   receipts, explorer links. No accounts, no custody, no admin keys in the
   contract; tokens sent directly to the contract are stuck by design (no
   rescue function) and documented.
-- Known limits: no contract audit, testnet only, gasless depends on a
-  relayer being configured on the deployment, explorer index is trusted for
+- Known limits: no contract audit, testnet only, gasless relayer is configured
+  on the live deployment (check `GET /api/relay?chainId=44005`), explorer index is trusted for
   history completeness (status/amounts are re-read on-chain).
 
 ## Ecosystem contribution

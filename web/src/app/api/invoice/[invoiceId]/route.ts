@@ -42,6 +42,20 @@ export async function GET(_req: Request, ctx: { params: Promise<{ invoiceId: str
     return NextResponse.json({ error: "No invoice with this id exists on this network" }, { status: 404 });
   }
   const status = statusOf(inv);
+  let authorizationNonce: string | null = null;
+  if (!inv.paid) {
+    try {
+      authorizationNonce = await client.readContract({
+        address: net.invoice,
+        abi: invoiceAbi,
+        functionName: "authorizationNonce",
+        args: [invoiceId as Hex],
+      });
+    } catch {
+      authorizationNonce = null;
+    }
+  }
+  const origin = new URL(_req.url).origin;
   return NextResponse.json({
     invoiceId,
     status,
@@ -62,13 +76,20 @@ export async function GET(_req: Request, ctx: { params: Promise<{ invoiceId: str
     paid: inv.paid,
     paidBy: inv.paid ? inv.paidBy : null,
     paidAt: inv.paid && inv.paidAt > 0n ? Number(inv.paidAt) : null,
+    payUrl: `${origin}/invoices/${invoiceId}`,
+    receiptUrl: inv.paid ? `${origin}/receipts/${invoiceId}` : null,
     pay: inv.paid
       ? null
       : {
           rules: "Exact amount only. Named payer only (if payer is set). Pay once; a second payment reverts.",
           standard: `approve(${net.invoice}, ${inv.amount}) on tUSD8, then pay(invoiceId, ${inv.amount}) on the Invoice contract`,
-          gasless:
-            "Sign an EIP-3009 ReceiveWithAuthorization for the exact amount with nonce = authorizationNonce(invoiceId), then anyone can submit payWithAuthorization; the payer needs no gas token",
+          gasless: {
+            how: "Sign an EIP-3009 ReceiveWithAuthorization for the exact amount with the nonce below, then POST it to the relay; the payer needs no gas token. Signature window max 1 hour.",
+            authorizationNonce,
+            relayEndpoint: `${origin}/api/relay`,
+            relayStatus: `${origin}/api/relay?chainId=${net.chain.id}`,
+            postBody: "{ chainId, invoiceId, from, amount (base units, string), validAfter, validBefore, signature }",
+          },
         },
   });
 }

@@ -120,7 +120,23 @@ function networkFor(chainId: unknown): Network | undefined {
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usable(relayer(), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.invoice), relayer: account?.address ?? null });
+  let relayerGas: string | null = null;
+  if (account && net) {
+    try {
+      const client = createPublicClient({ chain: net.chain, transport: http() });
+      const wei = await client.getBalance({ address: account.address });
+      relayerGas = (Number(wei) / 1e18).toFixed(4);
+    } catch {
+      relayerGas = null; // balance is informational; enabled still reflects configuration
+    }
+  }
+  return NextResponse.json({
+    enabled: Boolean(account && net?.invoice),
+    relayer: account?.address ?? null,
+    relayerGas,
+    gasToken: net?.chain.nativeCurrency.symbol ?? null,
+    chainId: net?.chain.id ?? null,
+  });
 }
 
 export async function POST(req: Request) {

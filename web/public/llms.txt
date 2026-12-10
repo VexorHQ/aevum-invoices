@@ -22,3 +22,8 @@ due date, memo, paidBy/paidAt, and exact payment instructions
 
 Paying always requires the payer's own signature or transaction.
 The contract reverts on wrong amount, wrong payer, or a second payment.
+
+Gasless relay status (enabled, relayer address, gas balance):
+    GET /api/relay?chainId=44005
+The invoice JSON includes the EIP-3009 authorizationNonce, payUrl,
+receiptUrl, and the exact relay POST body shape for agent payment.
