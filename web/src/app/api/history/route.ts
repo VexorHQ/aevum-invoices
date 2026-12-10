@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createPublicClient, http, isAddress, type Address } from "viem";
 import { defaultNetwork } from "@/lib/env";
 import {
+  fetchInvoiceDetails,
   fetchInvoiceHistory,
   seedHistory,
   serializeHistory,
@@ -40,7 +41,7 @@ function refresh(address: Address): Promise<InvoiceHistory> {
     p = fetchInvoiceHistory(client, address, {
       hasExplorer: defaultNetwork.hasExplorer,
       deployBlock: defaultNetwork.deployBlock,
-    })
+    }).then((h) => fetchInvoiceDetails(client, address, h))
       .then((data) => {
         cache.set(key, { at: Date.now(), data });
         return data;

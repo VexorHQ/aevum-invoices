@@ -15,7 +15,7 @@ import { VivusDraw } from "@/components/VivusDraw";
 import { networkByChainId } from "@/lib/env";
 import { useNetwork } from "@/lib/network";
 import { invoiceExists, invoiceLabel, parseInvoiceData } from "@/lib/invoice";
-import { fetchInvoiceHistory } from "@/lib/history";
+import { fetchInvoiceHistoryFast } from "@/lib/history";
 
 function ReceiptBody() {
   const { net: appNet } = useNetwork();
@@ -195,7 +195,7 @@ function ChainReceiptNote({ invoiceId, client, invoiceAddress }: { invoiceId: He
     let cancelled = false;
     (async () => {
       try {
-        const history = await fetchInvoiceHistory(client, invoiceAddress, {
+        const history = await fetchInvoiceHistoryFast(client, invoiceAddress, {
           hasExplorer: net.hasExplorer,
           deployBlock: net.deployBlock,
         });

@@ -1,5 +1,6 @@
 import { getLogsChunked, invoiceAbi, links } from "@aevum-kit/aevum";
 import { decodeEventLog, getAbiItem, type Address, type Hex, type PublicClient } from "viem";
+import { parseInvoiceData, type InvoiceData } from "./invoice";
 
 /**
  * Full invoice history without scanning millions of blocks.
@@ -37,6 +38,8 @@ export type HistorySource = "explorer+rpc" | "rpc+seed" | "rpc";
 
 export interface InvoiceHistory {
   events: InvoiceEvent[];
+  /** getInvoice detail per invoice id (lowercase), when fetched server-side. */
+  details?: Record<string, InvoiceData>;
   head: bigint;
   /** Earliest block the merged history is known to cover. */
   from: bigint;
@@ -249,8 +252,13 @@ export function seedHistory(address: Address): InvoiceHistory | null {
   return { events, head: events[0]?.blockNumber ?? 0n, from: 3_633_638n, source: "rpc+seed" };
 }
 
+export type SerializedInvoice = Omit<InvoiceData, "amount" | "dueDate" | "paidAt"> & {
+  amount: string; dueDate: string; paidAt: string;
+};
+
 export interface SerializedHistory {
   events: Array<Omit<InvoiceEvent, "amount" | "paidAt" | "blockNumber"> & { amount: string; paidAt?: string; blockNumber: string }>;
+  details?: Record<string, SerializedInvoice>;
   head: string;
   from: string;
   source: HistorySource;
@@ -259,6 +267,9 @@ export interface SerializedHistory {
 export function serializeHistory(h: InvoiceHistory): SerializedHistory {
   return {
     events: h.events.map((e) => ({ ...e, amount: e.amount.toString(), paidAt: e.paidAt?.toString(), blockNumber: e.blockNumber.toString() })),
+    details: h.details
+      ? Object.fromEntries(Object.entries(h.details).map(([k, v]) => [k, { ...v, amount: v.amount.toString(), dueDate: v.dueDate.toString(), paidAt: v.paidAt.toString() }]))
+      : undefined,
     head: h.head.toString(),
     from: h.from.toString(),
     source: h.source,
@@ -268,6 +279,9 @@ export function serializeHistory(h: InvoiceHistory): SerializedHistory {
 export function deserializeHistory(h: SerializedHistory): InvoiceHistory {
   return {
     events: h.events.map((e) => ({ ...e, amount: BigInt(e.amount), paidAt: e.paidAt ? BigInt(e.paidAt) : undefined, blockNumber: BigInt(e.blockNumber) })),
+    details: h.details
+      ? Object.fromEntries(Object.entries(h.details).map(([k, v]) => [k, { ...v, amount: BigInt(v.amount), dueDate: BigInt(v.dueDate), paidAt: BigInt(v.paidAt) }]))
+      : undefined,
     head: BigInt(h.head),
     from: BigInt(h.from),
     source: h.source,
@@ -296,4 +310,24 @@ export async function fetchInvoiceHistoryFast(
     if (seed) return seed;
     throw new Error("Could not load invoice history. Check your connection and try again.");
   }
+}
+
+/** Read getInvoice for every created invoice in parallel (server-side use:
+ *  browsers doing this via multicall/RPC left the dashboard on a skeleton). */
+export async function fetchInvoiceDetails(
+  client: PublicClient,
+  address: Address,
+  history: InvoiceHistory,
+): Promise<InvoiceHistory> {
+  const ids = [...new Map(history.events.filter((e) => e.kind === "created").map((e) => [e.invoiceId.toLowerCase(), e.invoiceId])).values()];
+  const settled = await Promise.allSettled(
+    ids.map((id) => client.readContract({ address, abi: invoiceAbi, functionName: "getInvoice", args: [id] })),
+  );
+  const details: Record<string, InvoiceData> = {};
+  settled.forEach((r, i) => {
+    if (r.status !== "fulfilled") return;
+    const inv = parseInvoiceData(r.value);
+    if (inv) details[ids[i].toLowerCase()] = inv;
+  });
+  return { ...history, details };
 }

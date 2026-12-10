@@ -73,14 +73,20 @@ export default function InvoicesPage() {
       }
       const created = history.events.filter((e) => e.kind === "created");
       const ids = [...new Map(created.map((e) => [e.invoiceId.toLowerCase(), e])).values()];
-      const calls = ids.length
-        ? await c.multicall({
-            contracts: ids.map((e) => ({ address: invoiceAddress!, abi: invoiceAbi, functionName: "getInvoice", args: [e.invoiceId] }) as const),
-          })
-        : [];
+      // Detail comes with the server history when available; only invoices
+      // missing detail are read directly, in parallel (multicall against
+      // this RPC left the dashboard stuck on its skeleton).
+      const missing = ids.filter((e) => !history.details?.[e.invoiceId.toLowerCase()]);
+      const settled = await Promise.allSettled(
+        missing.map((e) => c.readContract({ address: invoiceAddress!, abi: invoiceAbi, functionName: "getInvoice", args: [e.invoiceId] })),
+      );
+      const fetched = new Map<string, ReturnType<typeof parseInvoiceData>>();
+      settled.forEach((r, i) => {
+        if (r.status === "fulfilled") fetched.set(missing[i].invoiceId.toLowerCase(), parseInvoiceData(r.value));
+      });
       const rows: Row[] = [];
-      ids.forEach((e, i) => {
-        const inv = parseInvoiceData(calls[i]?.result);
+      ids.forEach((e) => {
+        const inv = history.details?.[e.invoiceId.toLowerCase()] ?? fetched.get(e.invoiceId.toLowerCase()) ?? null;
         if (!inv) return;
         const p = paidById.get(e.invoiceId.toLowerCase());
         rows.push({ id: e.invoiceId, inv, paidAt: p?.paidAt ?? null, paidTx: p?.tx ?? null, createdBlock: e.blockNumber });
