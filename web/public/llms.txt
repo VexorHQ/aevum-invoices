@@ -1,0 +1,24 @@
+# Aevum Invoices
+
+Send invoices and get paid in tUSD8 on QDay Aevum testnet (chain 44005).
+Built for freelancers and small shops. Exact amount, named payer, pay once —
+enforced by the Invoice contract, not by this website.
+
+- Live app: https://aevum-invoices-ebon.vercel.app/
+- Source: https://github.com/VexorHQ/aevum-invoices
+- Invoice contract: 0x535Cb84930079C7Cc6e4201BDcE6e3a5e01432cD
+- tUSD8: 0x456569838f1d43009A91ebA4263147Afd7233483 (6 decimals)
+
+## For agents and backends
+
+Check an invoice without scraping the UI:
+
+    GET /api/invoice/<invoiceId>
+
+Returns JSON read live from Invoice.getInvoice: status (open/paid/overdue),
+amount in base units and formatted, merchant, named payer (or null),
+due date, memo, paidBy/paidAt, and exact payment instructions
+(standard approve+pay, or gasless EIP-3009 signature + relayer).
+
+Paying always requires the payer's own signature or transaction.
+The contract reverts on wrong amount, wrong payer, or a second payment.

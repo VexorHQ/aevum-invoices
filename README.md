@@ -9,6 +9,8 @@ Send invoices and get paid in **tUSD8** on **QDay Aevum testnet** (chain `44005`
 
 Based on Aevum Starter Kit (MIT, PQA Labs).
 
+**Judges:** [JUDGING.md](JUDGING.md) maps the seven Builder Challenge criteria to concrete evidence in this repo and the live demo. Agents/backends can read any invoice as JSON at `GET /api/invoice/<invoiceId>` (see `web/public/llms.txt`).
+
 > **Judging counts activity on Aevum.** Contracts, payments and transfers must happen on Aevum testnet. Settling only on another chain (for example x402 on Base) doesn't count.
 
 ## Live on Aevum testnet (deployed 20 Nov 2026)

@@ -1,10 +1,10 @@
 "use client";
 
-import { addressUrl, getLogsChunked, invoiceAbi, txUrl } from "@aevum-kit/aevum";
+import { addressUrl, invoiceAbi, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { formatUnits, getAbiItem, isHash, isHex, parseEventLogs, type Hex, type PublicClient } from "viem";
+import { formatUnits, isHash, isHex, parseEventLogs, type Hex, type PublicClient } from "viem";
 import { useReadContract, usePublicClient, useTransactionReceipt } from "wagmi";
 import { useToken } from "@/components/useToken";
 import { Copyable } from "@/components/Copyable";
@@ -15,6 +15,7 @@ import { VivusDraw } from "@/components/VivusDraw";
 import { networkByChainId } from "@/lib/env";
 import { useNetwork } from "@/lib/network";
 import { invoiceExists, invoiceLabel, parseInvoiceData } from "@/lib/invoice";
+import { fetchInvoiceHistory } from "@/lib/history";
 
 function ReceiptBody() {
   const { net: appNet } = useNetwork();
@@ -194,16 +195,14 @@ function ChainReceiptNote({ invoiceId, client, invoiceAddress }: { invoiceId: He
     let cancelled = false;
     (async () => {
       try {
-        const head = await client.getBlockNumber();
-        const from = net.deployBlock !== undefined && net.deployBlock < head ? net.deployBlock : head > 20_000n ? head - 20_000n : 0n;
-        const logs = await getLogsChunked(client, {
-          address: invoiceAddress,
-          event: getAbiItem({ abi: invoiceAbi, name: "InvoicePaid" }),
-          args: { invoiceId },
-          fromBlock: from,
-          toBlock: head,
+        const history = await fetchInvoiceHistory(client, invoiceAddress, {
+          hasExplorer: net.hasExplorer,
+          deployBlock: net.deployBlock,
         });
-        if (!cancelled && logs.length > 0 && logs[0].transactionHash) setTx(logs[0].transactionHash);
+        const paid = history.events.find(
+          (e) => e.kind === "paid" && e.invoiceId.toLowerCase() === invoiceId.toLowerCase() && e.tx,
+        );
+        if (!cancelled && paid?.tx) setTx(paid.tx);
       } catch {
         // The receipt above already proves payment; the tx link is a bonus.
       } finally {
@@ -213,7 +212,7 @@ function ChainReceiptNote({ invoiceId, client, invoiceAddress }: { invoiceId: He
     return () => {
       cancelled = true;
     };
-  }, [client, invoiceAddress, invoiceId, net.deployBlock]);
+  }, [client, invoiceAddress, invoiceId, net.deployBlock, net.hasExplorer]);
   if (!done) return showWait ? <p className="fine">Looking up the payment transaction…</p> : null;
   if (!tx) return null;
   return (

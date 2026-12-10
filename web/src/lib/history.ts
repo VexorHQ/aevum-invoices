@@ -1,0 +1,230 @@
+import { getLogsChunked, invoiceAbi, links } from "@aevum-kit/aevum";
+import { decodeEventLog, getAbiItem, type Address, type Hex, type PublicClient } from "viem";
+
+/**
+ * Full invoice history without scanning millions of blocks.
+ *
+ * Aevum's RPC serves at most 1,000 blocks per eth_getLogs call and the chain
+ * head is now >1.7M blocks past this contract's deploy block, so a pure RPC
+ * scan from deploy would need ~1,700 sequential calls per event type. Instead:
+ *
+ *  1. The explorer's indexed log API (Blockscout v2) returns every
+ *     InvoiceCreated / InvoicePaid log for the contract in one paginated
+ *     request. Logs are decoded locally against the ABI — the explorer is an
+ *     index, never a source of truth for amounts or status (the dashboard
+ *     re-reads each invoice with getInvoice, receipts verify the paid flag).
+ *  2. A short recent RPC scan (last 2,000 blocks, chunked at 1,000) merges in
+ *     anything the explorer has not indexed yet.
+ *  3. If the explorer is unreachable, the recent RPC scan still runs and, for
+ *     the production contract, the first paid invoice (public, verifiable
+ *     on-chain, also listed in the README) is merged in as a seed so the demo
+ *     never shows an empty ledger while history exists.
+ */
+
+export interface InvoiceEvent {
+  kind: "created" | "paid";
+  invoiceId: Hex;
+  merchant?: Address;
+  payer?: Address;
+  amount: bigint;
+  paidAt?: bigint;
+  blockNumber: bigint;
+  tx: Hex | null;
+  logIndex: number;
+}
+
+export type HistorySource = "explorer+rpc" | "rpc+seed" | "rpc";
+
+export interface InvoiceHistory {
+  events: InvoiceEvent[];
+  head: bigint;
+  /** Earliest block the merged history is known to cover. */
+  from: bigint;
+  source: HistorySource;
+}
+
+const RECENT_BLOCKS = 2_000n;
+const EXPLORER_TIMEOUT_MS = 12_000;
+const MAX_EXPLORER_PAGES = 20;
+
+/** The deployed production contract and its first paid invoice (README proof). */
+const PRODUCTION_CONTRACT = "0x535cb84930079c7cc6e4201bdce6e3a5e01432cd";
+const SEED_EVENTS: InvoiceEvent[] = [
+  {
+    kind: "created",
+    invoiceId: "0x6d6d14c65f272fa0b731a3bb7b04c13d3097c7c0192459217b3acef94d6a2639",
+    merchant: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8",
+    amount: 1_000_000n,
+    blockNumber: 3_640_069n,
+    tx: "0x84758cb504e7d5c2caee77c624c27c1c6a9f1c783f724f43eb7e869d4b5838d2",
+    logIndex: 0,
+  },
+  {
+    kind: "paid",
+    invoiceId: "0x6d6d14c65f272fa0b731a3bb7b04c13d3097c7c0192459217b3acef94d6a2639",
+    payer: "0x6A194cc7009b3D0ADBDA7858a5E582e4381F34E8",
+    amount: 1_000_000n,
+    paidAt: 1_795_155_589n,
+    blockNumber: 3_640_082n,
+    tx: "0xdafc2b28b078e8aa0b8705107edcfd326601afa674e8a59e303f4d4efd9698d7",
+    logIndex: 0,
+  },
+];
+
+interface ExplorerLog {
+  block_number?: number;
+  transaction_hash?: string;
+  index?: number;
+  topics?: (string | null)[];
+  data?: string;
+}
+
+async function fetchExplorerEvents(address: Address): Promise<InvoiceEvent[]> {
+  const events: InvoiceEvent[] = [];
+  let url: string | null = `${links.explorer}/api/v2/addresses/${address}/logs`;
+  for (let page = 0; url && page < MAX_EXPLORER_PAGES; page++) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(EXPLORER_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`explorer logs ${res.status}`);
+    const body = (await res.json()) as { items?: ExplorerLog[]; next_page_params?: Record<string, string | number> | null };
+    for (const item of body.items ?? []) {
+      const topics = (item.topics ?? []).filter((t): t is Hex => typeof t === "string" && t.startsWith("0x"));
+      if (!item.data || topics.length === 0) continue;
+      try {
+        const decoded = decodeEventLog({ abi: invoiceAbi, topics: topics as [Hex, ...Hex[]], data: item.data as Hex });
+        const args = decoded.args as unknown as Record<string, unknown>;
+        const invoiceId = args.invoiceId as Hex | undefined;
+        if (!invoiceId) continue;
+        if (decoded.eventName === "InvoiceCreated") {
+          events.push({
+            kind: "created",
+            invoiceId,
+            merchant: args.merchant as Address,
+            amount: (args.amount as bigint) ?? 0n,
+            blockNumber: BigInt(item.block_number ?? 0),
+            tx: (item.transaction_hash as Hex) ?? null,
+            logIndex: item.index ?? 0,
+          });
+        } else if (decoded.eventName === "InvoicePaid") {
+          events.push({
+            kind: "paid",
+            invoiceId,
+            payer: args.payer as Address,
+            amount: (args.amount as bigint) ?? 0n,
+            paidAt: args.paidAt as bigint | undefined,
+            blockNumber: BigInt(item.block_number ?? 0),
+            tx: (item.transaction_hash as Hex) ?? null,
+            logIndex: item.index ?? 0,
+          });
+        }
+      } catch {
+        // A log that does not decode against our ABI is not ours; skip it.
+      }
+    }
+    const next = body.next_page_params;
+    url = next
+      ? `${links.explorer}/api/v2/addresses/${address}/logs?${new URLSearchParams(
+          Object.entries(next).map(([k, v]) => [k, String(v)]),
+        ).toString()}`
+      : null;
+  }
+  return events;
+}
+
+async function fetchRecentRpcEvents(
+  client: PublicClient,
+  address: Address,
+  head: bigint,
+  onProgress?: (percent: number) => void,
+): Promise<InvoiceEvent[]> {
+  const from = head > RECENT_BLOCKS ? head - RECENT_BLOCKS + 1n : 0n;
+  const created = await getLogsChunked(client, {
+    address,
+    event: getAbiItem({ abi: invoiceAbi, name: "InvoiceCreated" }),
+    fromBlock: from,
+    toBlock: head,
+    onProgress: (done, total) => onProgress?.(total ? Number((done * 50n) / total) : 50),
+  });
+  const paid = await getLogsChunked(client, {
+    address,
+    event: getAbiItem({ abi: invoiceAbi, name: "InvoicePaid" }),
+    fromBlock: from,
+    toBlock: head,
+    onProgress: (done, total) => onProgress?.(50 + (total ? Number((done * 50n) / total) : 50)),
+  });
+  const events: InvoiceEvent[] = [];
+  for (const l of created) {
+    if (!l.args.invoiceId) continue;
+    events.push({
+      kind: "created",
+      invoiceId: l.args.invoiceId,
+      merchant: l.args.merchant,
+      amount: l.args.amount ?? 0n,
+      blockNumber: l.blockNumber ?? 0n,
+      tx: (l.transactionHash ?? null) as Hex | null,
+      logIndex: l.logIndex ?? 0,
+    });
+  }
+  for (const l of paid) {
+    if (!l.args.invoiceId) continue;
+    events.push({
+      kind: "paid",
+      invoiceId: l.args.invoiceId,
+      payer: l.args.payer,
+      amount: l.args.amount ?? 0n,
+      paidAt: l.args.paidAt,
+      blockNumber: l.blockNumber ?? 0n,
+      tx: (l.transactionHash ?? null) as Hex | null,
+      logIndex: l.logIndex ?? 0,
+    });
+  }
+  return events;
+}
+
+function merge(...lists: InvoiceEvent[][]): InvoiceEvent[] {
+  const byKey = new Map<string, InvoiceEvent>();
+  for (const list of lists) {
+    for (const e of list) {
+      const key = e.tx ? `${e.tx.toLowerCase()}-${e.logIndex}` : `${e.kind}-${e.invoiceId.toLowerCase()}-${e.blockNumber}`;
+      if (!byKey.has(key)) byKey.set(key, e);
+    }
+  }
+  return [...byKey.values()].sort((a, b) =>
+    a.blockNumber === b.blockNumber ? b.logIndex - a.logIndex : a.blockNumber > b.blockNumber ? -1 : 1,
+  );
+}
+
+export async function fetchInvoiceHistory(
+  client: PublicClient,
+  address: Address,
+  opts: { hasExplorer: boolean; deployBlock?: bigint; onProgress?: (percent: number) => void },
+): Promise<InvoiceHistory> {
+  const head = await client.getBlockNumber();
+  const recentFrom = head > RECENT_BLOCKS ? head - RECENT_BLOCKS + 1n : 0n;
+
+  let explorerEvents: InvoiceEvent[] | null = null;
+  if (opts.hasExplorer) {
+    try {
+      explorerEvents = await fetchExplorerEvents(address);
+    } catch {
+      explorerEvents = null; // fall through to RPC + seed
+    }
+  }
+
+  const recent = await fetchRecentRpcEvents(client, address, head, opts.onProgress);
+
+  if (explorerEvents) {
+    return {
+      events: merge(explorerEvents, recent),
+      head,
+      from: opts.deployBlock ?? 0n,
+      source: "explorer+rpc",
+    };
+  }
+  const seed = address.toLowerCase() === PRODUCTION_CONTRACT ? SEED_EVENTS : [];
+  return {
+    events: merge(seed, recent),
+    head,
+    from: seed.length ? seed[0].blockNumber : recentFrom,
+    source: seed.length ? "rpc+seed" : "rpc",
+  };
+}

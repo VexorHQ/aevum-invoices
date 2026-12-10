@@ -1,10 +1,10 @@
 "use client";
 
-import { getLogsChunked, invoiceAbi, txUrl } from "@aevum-kit/aevum";
+import { invoiceAbi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { formatUnits, getAbiItem, type Hex, type PublicClient } from "viem";
+import { formatUnits, type Hex, type PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
 import { AnimatePresence, motion } from "motion/react";
 import { blurUpChild, easeSmooth, springSnappy, staggerParent } from "@/lib/motion";
@@ -19,6 +19,8 @@ import { InvoiceSkeleton, SyncProgress } from "@/components/motion/SyncProgress"
 import { VivusDraw } from "@/components/VivusDraw";
 import { fadeUpChild, useEnter } from "@/components/Reveal";
 import { useNetwork } from "@/lib/network";
+import { fetchInvoiceHistory } from "@/lib/history";
+import { explain } from "@/lib/errors";
 import { formatDueDate, invoiceLabel, parseInvoiceData, short, statusOf, type InvoiceData, type InvoiceStatus } from "@/lib/invoice";
 
 type Filter = "all" | InvoiceStatus;
@@ -38,8 +40,6 @@ interface Row {
   createdBlock: bigint;
 }
 
-const SCAN_BACK = 20_000n;
-
 export default function InvoicesPage() {
   const { net } = useNetwork();
   const appChain = net.chain;
@@ -49,6 +49,7 @@ export default function InvoicesPage() {
   const client = usePublicClient({ chainId: appChain.id }) as PublicClient | undefined;
   const token = useToken();
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
   const [progress, setProgress] = useState(0);
 
   const invoices = useQuery({
@@ -56,44 +57,35 @@ export default function InvoicesPage() {
     enabled: Boolean(client && invoiceAddress),
     queryFn: async (): Promise<{ rows: Row[]; from: bigint; head: bigint }> => {
       const c = client!;
-      const head = await c.getBlockNumber();
-      let from = head > SCAN_BACK ? head - SCAN_BACK + 1n : 0n;
-      if (deployBlock !== undefined && deployBlock > from) from = deployBlock;
       setProgress(0);
-      const created = await getLogsChunked(c, {
-        address: invoiceAddress!,
-        event: getAbiItem({ abi: invoiceAbi, name: "InvoiceCreated" }),
-        fromBlock: from,
-        toBlock: head,
-        onProgress: (done, total) => setProgress(total ? Number((done * 50n) / total) : 50),
-      });
-      const paid = await getLogsChunked(c, {
-        address: invoiceAddress!,
-        event: getAbiItem({ abi: invoiceAbi, name: "InvoicePaid" }),
-        fromBlock: from,
-        toBlock: head,
-        onProgress: (done, total) => setProgress(50 + (total ? Number((done * 50n) / total) : 50)),
+      // Full history via the explorer index + a short recent RPC scan; a pure
+      // RPC scan from the deploy block would need ~1,700 chunked calls.
+      const history = await fetchInvoiceHistory(c, invoiceAddress!, {
+        hasExplorer,
+        deployBlock,
+        onProgress: setProgress,
       });
       const paidById = new Map<string, { paidAt: bigint; tx: Hex | null }>();
-      for (const l of paid) {
-        if (l.args.invoiceId) paidById.set(l.args.invoiceId.toLowerCase(), { paidAt: l.args.paidAt ?? 0n, tx: (l.transactionHash ?? null) as Hex | null });
+      for (const e of history.events) {
+        if (e.kind === "paid") paidById.set(e.invoiceId.toLowerCase(), { paidAt: e.paidAt ?? 0n, tx: e.tx });
       }
-      const ids = [...new Map(created.map((l) => [l.args.invoiceId?.toLowerCase(), l])).values()].filter(
-        (l): l is typeof l & { args: { invoiceId: Hex } } => Boolean(l.args.invoiceId),
-      );
-      const calls = await c.multicall({
-        contracts: ids.map((l) => ({ address: invoiceAddress!, abi: invoiceAbi, functionName: "getInvoice", args: [l.args.invoiceId] }) as const),
-      });
+      const created = history.events.filter((e) => e.kind === "created");
+      const ids = [...new Map(created.map((e) => [e.invoiceId.toLowerCase(), e])).values()];
+      const calls = ids.length
+        ? await c.multicall({
+            contracts: ids.map((e) => ({ address: invoiceAddress!, abi: invoiceAbi, functionName: "getInvoice", args: [e.invoiceId] }) as const),
+          })
+        : [];
       const rows: Row[] = [];
-      ids.forEach((l, i) => {
+      ids.forEach((e, i) => {
         const inv = parseInvoiceData(calls[i]?.result);
         if (!inv) return;
-        const p = paidById.get(l.args.invoiceId.toLowerCase());
-        rows.push({ id: l.args.invoiceId, inv, paidAt: p?.paidAt ?? null, paidTx: p?.tx ?? null, createdBlock: l.blockNumber ?? 0n });
+        const p = paidById.get(e.invoiceId.toLowerCase());
+        rows.push({ id: e.invoiceId, inv, paidAt: p?.paidAt ?? null, paidTx: p?.tx ?? null, createdBlock: e.blockNumber });
       });
       rows.sort((a, b) => (a.createdBlock > b.createdBlock ? -1 : 1));
       setProgress(100);
-      return { rows, from, head };
+      return { rows, from: history.from, head: history.head };
     },
   });
 
@@ -103,7 +95,40 @@ export default function InvoicesPage() {
     for (const r of rows) c[statusOf(r.inv)]++;
     return c;
   }, [rows]);
-  const shown = filter === "all" ? rows : rows.filter((r) => statusOf(r.inv) === filter);
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      (filter === "all" || statusOf(r.inv) === filter) &&
+      (!q ||
+        r.id.toLowerCase().includes(q) ||
+        r.inv.memo.toLowerCase().includes(q) ||
+        r.inv.merchant.toLowerCase().includes(q) ||
+        invoiceLabel(r.id).toLowerCase().includes(q)),
+  );
+  function exportCsv() {
+    const esc = (v: string) => `"${v.replaceAll('"', '""')}"`;
+    const lines = [
+      "invoice_id,status,amount_tusd8,merchant,payer,due_date,memo,paid_tx",
+      ...shown.map((r) =>
+        [
+          r.id,
+          statusOf(r.inv),
+          formatUnits(r.inv.amount, token.decimals),
+          r.inv.merchant,
+          r.inv.payer,
+          r.inv.dueDate === 0n ? "" : new Date(Number(r.inv.dueDate) * 1000).toISOString(),
+          esc(r.inv.memo),
+          r.paidTx ?? "",
+        ].join(","),
+      ),
+    ];
+    const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "aevum-invoices.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
   const openTotal = rows.filter((r) => statusOf(r.inv) !== "paid").reduce((s, r) => s + r.inv.amount, 0n);
   const paidTotal = rows.filter((r) => statusOf(r.inv) === "paid").reduce((s, r) => s + r.inv.amount, 0n);
   const unpaidCount = counts.open + counts.overdue;
@@ -143,6 +168,27 @@ export default function InvoicesPage() {
           </motion.div>
         </motion.div>
       </div>
+
+      <section className="how" aria-label="How it works">
+        <ol className="how-steps">
+          <li>
+            <strong>1 · Create</strong>
+            <span>Amount, optional payer, due date, memo. No account, no sign-up.</span>
+          </li>
+          <li>
+            <strong>2 · Share the link</strong>
+            <span>Your client opens the invoice page. Browsing needs no wallet.</span>
+          </li>
+          <li>
+            <strong>3 · Get paid exactly</strong>
+            <span>Standard approve + pay, or one gasless signature a relayer submits.</span>
+          </li>
+        </ol>
+        <p className="how-safety">
+          Enforced on-chain, not by this website: exact amount only, named payer only, pay once. Every payment leaves a receipt
+          anyone can verify on the explorer.
+        </p>
+      </section>
 
       {!invoiceAddress ? (
         <div className="card empty">
@@ -208,9 +254,30 @@ export default function InvoicesPage() {
                 </span>
               </button>
             ))}
+            <span style={{ marginLeft: "auto", display: "inline-flex", gap: 10, flexWrap: "wrap" }}>
+              <input
+                className="field"
+                style={{ width: 220, minHeight: 36, padding: "6px 10px" }}
+                type="search"
+                placeholder="Search invoices…"
+                aria-label="Search invoices"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button type="button" className="btn small secondary" onClick={exportCsv} disabled={shown.length === 0}>
+                Export CSV
+              </button>
+            </span>
           </div>
 
-          {invoices.error && <p className="empty">Couldn&apos;t read invoices: {(invoices.error as Error).message}</p>}
+          {invoices.error && (
+            <p className="empty">
+              Couldn&apos;t read invoices from the chain. {explain(invoices.error)}{" "}
+              <button type="button" className="btn small" onClick={() => invoices.refetch()}>
+                Try again
+              </button>
+            </p>
+          )}
 
           <AnimatePresence mode="wait">
             {!invoices.data && invoices.isFetching ? (
@@ -222,7 +289,7 @@ export default function InvoicesPage() {
                 transition={{ duration: 0.25, ease: easeSmooth }}
               >
                 <div style={{ padding: "16px 20px" }}>
-                  <SyncProgress progress={progress} label="Reading invoice events from the chain, 1,000 blocks at a time…" />
+                  <SyncProgress progress={progress} label="Reading invoice history from the chain…" />
                 </div>
                 <InvoiceSkeleton />
               </motion.div>
@@ -244,6 +311,10 @@ export default function InvoicesPage() {
                   </p>
                 </div>
               </motion.div>
+            ) : invoices.data && rows.length > 0 && shown.length === 0 ? (
+              <div className="empty">
+                <p>No invoices match this filter or search.</p>
+              </div>
             ) : shown.length > 0 ? (
               <motion.div
                 key="table"

@@ -288,6 +288,13 @@ export default function InvoiceDetailPage() {
                       : "Loading…"}
               </dd>
             </dl>
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={() => navigator.clipboard?.writeText(window.location.href)}
+            >
+              Copy pay link
+            </button>
             {status === "overdue" && (
               <p className="fine">Past due, but still payable in full. The contract doesn&apos;t add late fees; the overdue flag is just what the due date says.</p>
             )}
@@ -314,7 +321,7 @@ export default function InvoiceDetailPage() {
                 <div className="modes" role="radiogroup" aria-label="Payment mode">
                   {(
                     [
-                      { id: "gasless", title: "Gasless", tag: "EIP-3009", desc: gaslessAvailable ? "Sign once. A relayer submits it. You need no tQDAY." : "Off: set RELAYER_PRIVATE_KEY in web/.env.local to enable." },
+                      { id: "gasless", title: "Gasless", tag: "EIP-3009", desc: gaslessAvailable ? "Sign once. A relayer submits it. You need no tQDAY." : "Not available on this deployment right now. Standard mode works." },
                       { id: "standard", title: "Standard", tag: "approve + pay", desc: "Two wallet transactions. You pay gas in tQDAY." },
                     ] as const
                   ).map((m) => (

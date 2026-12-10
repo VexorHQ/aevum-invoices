@@ -1,10 +1,10 @@
 "use client";
 
-import { getLogsChunked, invoiceAbi, txUrl } from "@aevum-kit/aevum";
+import { txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
-import { formatUnits, getAbiItem, type PublicClient } from "viem";
+import { formatUnits, type PublicClient } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { AnimatePresence, motion } from "motion/react";
 import { easeSmooth } from "@/lib/motion";
@@ -17,9 +17,11 @@ import { VivusDraw } from "@/components/VivusDraw";
 import { fadeUpChild, staggerParent, useEnter } from "@/components/Reveal";
 import { useNetwork } from "@/lib/network";
 import { invoiceLabel, short } from "@/lib/invoice";
+import { fetchInvoiceHistory } from "@/lib/history";
+import { explain } from "@/lib/errors";
 
 const WINDOWS = [
-  { blocks: 1_000n, label: "Last 1k blocks" },
+  { blocks: 0n, label: "All time" },
   { blocks: 5_000n, label: "Last 5k blocks" },
   { blocks: 20_000n, label: "Last 20k blocks" },
 ];
@@ -44,7 +46,7 @@ export default function ActivityPage() {
   const client = usePublicClient({ chainId: appChain.id }) as PublicClient | undefined;
   const { address } = useAccount();
   const token = useToken();
-  const [windowSize, setWindowSize] = useState(5_000n);
+  const [windowSize, setWindowSize] = useState(0n);
   const [onlyMine, setOnlyMine] = useState(false);
   const [progress, setProgress] = useState(0);
   const enter = useEnter();
@@ -54,47 +56,29 @@ export default function ActivityPage() {
     enabled: Boolean(client && invoiceAddress),
     queryFn: async () => {
       const c = client!;
-      const head = await c.getBlockNumber();
-      let from = head > windowSize ? head - windowSize + 1n : 0n;
-      if (deployBlock !== undefined && deployBlock > from) from = deployBlock;
       setProgress(0);
-      const created = await getLogsChunked(c, {
-        address: invoiceAddress!,
-        event: getAbiItem({ abi: invoiceAbi, name: "InvoiceCreated" }),
-        args: onlyMine && address ? { merchant: address } : undefined,
-        fromBlock: from,
-        toBlock: head,
-        onProgress: (done, total) => setProgress(total ? Number((done * 50n) / total) : 50),
+      const history = await fetchInvoiceHistory(c, invoiceAddress!, {
+        hasExplorer,
+        deployBlock,
+        onProgress: setProgress,
       });
-      const paid = await getLogsChunked(c, {
-        address: invoiceAddress!,
-        event: getAbiItem({ abi: invoiceAbi, name: "InvoicePaid" }),
-        args: onlyMine && address ? { payer: address } : undefined,
-        fromBlock: from,
-        toBlock: head,
-        onProgress: (done, total) => setProgress(50 + (total ? Number((done * 50n) / total) : 50)),
-      });
-      const items: FeedItem[] = [
-        ...created.map((l) => ({
-          key: `c-${l.transactionHash}-${l.logIndex}`,
-          kind: "created" as const,
-          invoiceId: l.args.invoiceId!,
-          merchant: l.args.merchant,
-          amount: l.args.amount ?? 0n,
-          blockNumber: l.blockNumber ?? 0n,
-          tx: (l.transactionHash ?? null) as FeedItem["tx"],
-        })),
-        ...paid.map((l) => ({
-          key: `p-${l.transactionHash}-${l.logIndex}`,
-          kind: "paid" as const,
-          invoiceId: l.args.invoiceId!,
-          payer: l.args.payer,
-          amount: l.args.amount ?? 0n,
-          blockNumber: l.blockNumber ?? 0n,
-          tx: (l.transactionHash ?? null) as FeedItem["tx"],
-        })),
-      ];
+      const head = history.head;
+      const from = windowSize === 0n ? history.from : head > windowSize ? head - windowSize + 1n : 0n;
+      let items: FeedItem[] = history.events
+        .filter((e) => e.blockNumber >= from)
+        .filter((e) => !onlyMine || !address || (e.kind === "created" ? e.merchant : e.payer)?.toLowerCase() === address.toLowerCase())
+        .map((e) => ({
+          key: `${e.kind}-${e.tx ?? e.invoiceId}-${e.logIndex}`,
+          kind: e.kind,
+          invoiceId: e.invoiceId,
+          merchant: e.merchant,
+          payer: e.payer,
+          amount: e.amount,
+          blockNumber: e.blockNumber,
+          tx: e.tx,
+        }));
       items.sort((a, b) => (a.blockNumber > b.blockNumber ? -1 : 1));
+      setProgress(100);
       return { from, head, items };
     },
   });
@@ -108,8 +92,8 @@ export default function ActivityPage() {
           <p className="eyebrow">On-chain feed</p>
           <h1>Invoice activity</h1>
           <p className="lede">
-            Every <code>InvoiceCreated</code> and <code>InvoicePaid</code> event from your Invoice contract. Aevum serves at most 1,000 blocks
-            per <code>eth_getLogs</code> call, so the app reads in chunks.
+            Every invoice created and paid on this contract, from deployment to the latest block. Each row links to its receipt and
+            the explorer transaction, so anyone can verify it without trusting this page.
           </p>
         </div>
         {logs.data && (
@@ -148,7 +132,14 @@ export default function ActivityPage() {
             </label>
           </div>
 
-          {logs.error && <p className="empty">Couldn&apos;t read events: {(logs.error as Error).message}</p>}
+          {logs.error && (
+            <p className="empty">
+              Couldn&apos;t read activity from the chain. {explain(logs.error)}{" "}
+              <button type="button" className="btn small" onClick={() => logs.refetch()}>
+                Try again
+              </button>
+            </p>
+          )}
 
           <AnimatePresence mode="wait">
             {!logs.data && logs.isFetching ? (
@@ -160,7 +151,7 @@ export default function ActivityPage() {
                 transition={{ duration: 0.25, ease: easeSmooth }}
               >
                 <div style={{ padding: "16px 20px" }}>
-                  <SyncProgress progress={progress} label={`Scanning ${windowSize.toLocaleString("en-US")} blocks, 1,000 at a time…`} />
+                  <SyncProgress progress={progress} label="Reading invoice history from the chain…" />
                 </div>
                 <TimelineSkeleton />
               </motion.div>

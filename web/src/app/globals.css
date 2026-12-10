@@ -173,6 +173,7 @@ dl.kv dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; co
 
 /* Ghost filter buttons — the toolbar holds tertiary actions, never solid primaries. */
 .filter-btn {
+  border: 1px solid transparent;
   display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; font-weight: 500;
   padding: 8px 14px; min-height: 36px; border-radius: var(--radius-btn);
   background: transparent; color: var(--text-muted); cursor: pointer;
@@ -541,3 +542,12 @@ input.field, textarea.field { transition: border-color 150ms ease, box-shadow 15
 
 /* Round 3: the old dl.faq rules above are superseded by .faq (kept for reference). */
 
+
+/* How-it-works strip (dashboard): three ledger rows, no extra cards. */
+.how { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 18px 0 14px; }
+.how-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.how-steps li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.how-steps strong { color: var(--text); font-size: 15px; }
+.how-steps span { color: var(--text-muted); font-size: 14px; line-height: 1.5; }
+.how-safety { margin-top: 14px; color: var(--accent-text); font-size: 14px; }
+@media (max-width: 720px) { .how-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
