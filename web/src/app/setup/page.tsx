@@ -94,13 +94,27 @@ export default function SetupPage() {
       ? { title: "Invoice contract", status: "warn", value: "not set", detail: chainMode === "aevum" ? "Deploy it with `make deploy-aevum`, then set NEXT_PUBLIC_CHECKOUT_AEVUM in web/.env.local." : chainMode === "fork" ? "Deploy it with `make deploy-fork`, then set NEXT_PUBLIC_CHECKOUT_FORK in web/.env.local." : "Deploy it with `make deploy-local`, then set NEXT_PUBLIC_CHECKOUT_LOCAL in web/.env.local." }
       : code.isLoading
         ? { title: "Invoice contract", status: "idle", value: short(invoiceAddress), detail: "Looking it up…" }
+        : code.isError
+          ? { title: "Invoice contract", status: "warn", value: short(invoiceAddress), detail: `Couldn't reach ${appChain.name} to check this contract. Reload to try again.` }
         : code.data && code.data !== "0x"
           ? { title: "Invoice contract", status: "ok", value: short(invoiceAddress), detail: "Deployed and reachable." }
           : { title: "Invoice contract", status: "bad", value: short(invoiceAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
   ];
 
   const passed = checks.filter((c) => c.status === "ok").length;
-  const left = checks.length - passed;
+  // Idle checks haven't run yet (usually: no wallet connected) — they are not
+  // failures, so they must not be reported as items "to fix".
+  const toFix = checks.filter((c) => c.status === "bad" || c.status === "warn").length;
+  const notChecked = checks.filter((c) => c.status === "idle").length;
+  const summary =
+    toFix === 0 && notChecked === 0
+      ? "Ready to build"
+      : [
+          toFix ? `${toFix} item${toFix > 1 ? "s" : ""} to fix` : null,
+          notChecked ? `${notChecked} not checked yet` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   const enter = useEnter();
 
   return (
@@ -116,8 +130,8 @@ export default function SetupPage() {
             <CountUp value={BigInt(passed)} decimals={0} />
             <small> / {checks.length}</small>
           </span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: left ? "var(--warn)" : "var(--good)" }}>
-            {left ? `${left} item${left > 1 ? "s" : ""} to fix` : "Ready to build"}
+          <span style={{ fontSize: 13, fontWeight: 600, color: toFix ? "var(--warn)" : notChecked ? "var(--muted, #64748b)" : "var(--good)" }}>
+            {summary}
           </span>
         </div>
       </section>
